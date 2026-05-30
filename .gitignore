@@ -1,3 +1,17 @@
+# Node
+node_modules/
+
+# Env files
+.env
+.env.*
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
 # ── Backend ────────────────────────────
 wize_backend/node_modules/
 wize_backend/.env
