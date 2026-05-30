@@ -1,0 +1,15 @@
+# ── Backend ────────────────────────────
+wize_backend/node_modules/
+wize_backend/.env
+wize_backend/uploads/*
+!wize_backend/uploads/.gitkeep
+
+# ── Frontend ───────────────────────────
+wize_frontend/node_modules/
+wize_frontend/dist/
+wize_frontend/.env
+
+# ── System files ───────────────────────
+.DS_Store
+Thumbs.db
+*.log
