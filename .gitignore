@@ -20,7 +20,6 @@ wize_backend/uploads/*
 
 # ── Frontend ───────────────────────────
 wize_frontend/node_modules/
-wize_frontend/dist/
 wize_frontend/.env
 
 # ── System files ───────────────────────
