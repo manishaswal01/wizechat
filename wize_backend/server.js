@@ -13,7 +13,16 @@ const messageRoutes = require('./routes/messageRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 
 const app = express();
-app.use(cors());
+app.use(cors({
+    origin: [
+        'https://wizechat-3.onrender.com',   // ← frontend URL
+        'https://wizechat.onrender.com',      // ← backend URL
+        'http://localhost:5173',               // ← local dev
+        'http://localhost:5000'
+    ],
+    methods:     ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    credentials: true
+}));
 app.use(express.json());
 
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
