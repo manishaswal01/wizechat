@@ -26,3 +26,5 @@ wize_frontend/.env
 .DS_Store
 Thumbs.db
 *.log
+
+!wize_frontend/.env.example

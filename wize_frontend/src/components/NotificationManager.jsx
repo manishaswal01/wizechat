@@ -1,65 +1,60 @@
+// frontend/src/components/NotificationManager.jsx
 import { useEffect, useRef } from 'react';
 
-// Browser notification permission maango
 export const requestNotificationPermission = async () => {
     if ('Notification' in window && Notification.permission === 'default') {
-        await Notification.requestPermission();
+        try {
+            await Notification.requestPermission();
+        } catch {
+            /* ignore */
+        }
     }
 };
 
-// Notification show karo
 export const showNotification = (title, body, data = {}) => {
     if ('Notification' in window && Notification.permission === 'granted') {
         const notif = new Notification(title, {
             body,
-            icon: '/vite.svg',
-            badge: '/vite.svg',
-            vibrate: [200, 100, 200],
+            icon: '/icon-192.png',
+            badge: '/icon-192.png',
             requireInteraction: false,
             silent: false,
-            data,
+            data
         });
 
-        // ✅ CLICK EVENT
         notif.onclick = () => {
             window.focus();
-
-            // custom event fire karo
-            window.dispatchEvent(new CustomEvent('openChatFromNotification', {
-                detail: data
-            }));
-
+            window.dispatchEvent(new CustomEvent('openChatFromNotification', { detail: data }));
             notif.close();
         };
 
         setTimeout(() => notif.close(), 5000);
-
         return notif;
     }
+    return null;
 };
 
-export default function NotificationManager({ socket, currentUser, rooms, activeRoom }) {
+export default function NotificationManager({ socket, currentUser, rooms, activeRoom, preferences = {}, onNewNotification }) {
     const audioRef = useRef(null);
 
     useEffect(() => {
-    requestNotificationPermission();
+        requestNotificationPermission();
 
-    const unlockAudio = () => {
-        if (!audioRef.current) {
-            audioRef.current = new AudioContext();
-        }
+        const unlockAudio = () => {
+            if (!audioRef.current && typeof AudioContext !== 'undefined') {
+                audioRef.current = new AudioContext();
+            }
+            if (audioRef.current?.state === 'suspended') {
+                audioRef.current.resume().catch(() => {});
+            }
+        };
 
-        if (audioRef.current.state === 'suspended') {
-            audioRef.current.resume();
-        }
-    };
-
-    window.addEventListener('click', unlockAudio);
-
-    return () => window.removeEventListener('click', unlockAudio);
-}, []);
+        window.addEventListener('click', unlockAudio);
+        return () => window.removeEventListener('click', unlockAudio);
+    }, []);
 
     const playSound = () => {
+        if (preferences.notification_sound === false) return;
         try {
             const ctx = audioRef.current || new AudioContext();
             const oscillator = ctx.createOscillator();
@@ -68,46 +63,54 @@ export default function NotificationManager({ socket, currentUser, rooms, active
             gainNode.connect(ctx.destination);
             oscillator.frequency.setValueAtTime(880, ctx.currentTime);
             oscillator.frequency.setValueAtTime(660, ctx.currentTime + 0.1);
-            gainNode.gain.setValueAtTime(0.3, ctx.currentTime);
+            gainNode.gain.setValueAtTime(0.25, ctx.currentTime);
             gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
             oscillator.start(ctx.currentTime);
             oscillator.stop(ctx.currentTime + 0.4);
-        } catch (e) { }
+        } catch {
+            /* ignore */
+        }
     };
 
     useEffect(() => {
         if (!socket) return;
 
         const handleNewMessage = (msg) => {
-            // Agar same room mein hai aur window focused hai — no notification
-            //if (Number(msg.room_id) === Number(activeRoom) && document.hasFocus()) return;
-            // Apna message — no notification
             if (msg.sender_id === currentUser.id) return;
+            if (Number(msg.room_id) === Number(activeRoom) && document.hasFocus()) return;
 
-            const room = rooms.find(r => r.id === Number(msg.room_id));
-            const roomName = room?.name || 'WizeChat';
+            const room = rooms.find((r) => r.id === Number(msg.room_id));
             const isDM = room && !room.is_group;
+
+            if (isDM && preferences.notify_private_messages === false) return;
+            if (!isDM && preferences.notify_group_messages === false) return;
+
+            const roomName = room?.name || 'WizeChat';
             const senderName = msg.username || 'Someone';
-
-            const title = isDM
-                ? `💬 New message from ${senderName}`
-                : `#${roomName} — ${senderName}`;
-
-            const body = msg.message_text
-                ? (msg.message_text.length > 60
-                    ? msg.message_text.slice(0, 60) + '...'
-                    : msg.message_text)
-                : '📎 Sent an attachment';
+            const title = isDM ? `New message from ${senderName}` : `#${roomName} — ${senderName}`;
+            const plainText = (msg.message_text || '').replace(/<[^>]+>/g, '');
+            const body = plainText
+                ? plainText.length > 60 ? plainText.slice(0, 60) + '...' : plainText
+                : 'Sent an attachment';
 
             playSound();
-            showNotification(title, body, {
-            room_id: msg.room_id
-            });
+            showNotification(title, body, { room_id: msg.room_id });
+        };
+
+        const handleSystemNotif = (notif) => {
+            if (onNewNotification) onNewNotification(notif);
+            playSound();
+            showNotification(notif.title || 'WizeChat Alert', notif.body || '', { room_id: notif.room_id });
         };
 
         socket.on('receive_message', handleNewMessage);
-        return () => socket.off('receive_message', handleNewMessage);
-    }, [socket, activeRoom, currentUser, rooms]);
+        socket.on('new_notification', handleSystemNotif);
 
-    return null; // No UI — sirf background worker
+        return () => {
+            socket.off('receive_message', handleNewMessage);
+            socket.off('new_notification', handleSystemNotif);
+        };
+    }, [socket, activeRoom, currentUser, rooms, preferences, onNewNotification]);
+
+    return null;
 }

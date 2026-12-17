@@ -1,18 +1,17 @@
 {
   "name": "wize_backend",
-  "version": "1.0.0",
-  "description": "",
+  "version": "1.1.0",
+  "description": "WizeChat Internal Corporate Communication & Project Management Backend",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/runTests.js"
   },
-  "keywords": [],
+  "keywords": ["wizechat", "chat", "project-management"],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

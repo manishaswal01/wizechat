@@ -1,11 +1,12 @@
 // backend/config/initDb.js
-
+const fs = require('fs');
+const path = require('path');
 const { query } = require('./db');
 const bcrypt = require('bcryptjs');
 
 const initializeDatabase = async () => {
     try {
-        console.log('🔄 Initializing WizeChat database...');
+        console.log('🔄 Initializing WizeChat database (safe, non-destructive)...');
 
         await query(`
             CREATE TABLE IF NOT EXISTS users (
@@ -70,8 +71,7 @@ const initializeDatabase = async () => {
             );
         `);
 
-        console.log('✅ All tables created/verified.');
-
+        // Unique constraints (idempotent)
         await query(`
             DO $$ BEGIN
                 IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'unique_email') THEN
@@ -96,36 +96,35 @@ const initializeDatabase = async () => {
             END $$;
         `);
 
-        console.log('✅ Constraints verified.');
-
+        // Foreign keys (idempotent)
         const foreignKeys = [
             {
                 name: 'messages_room_id_fkey',
-                sql:  `ALTER TABLE messages ADD CONSTRAINT messages_room_id_fkey FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE`
+                sql: `ALTER TABLE messages ADD CONSTRAINT messages_room_id_fkey FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE`
             },
             {
                 name: 'messages_sender_id_fkey',
-                sql:  `ALTER TABLE messages ADD CONSTRAINT messages_sender_id_fkey FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE`
+                sql: `ALTER TABLE messages ADD CONSTRAINT messages_sender_id_fkey FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE`
             },
             {
                 name: 'room_members_room_id_fkey',
-                sql:  `ALTER TABLE room_members ADD CONSTRAINT room_members_room_id_fkey FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE`
+                sql: `ALTER TABLE room_members ADD CONSTRAINT room_members_room_id_fkey FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE`
             },
             {
                 name: 'room_members_user_id_fkey',
-                sql:  `ALTER TABLE room_members ADD CONSTRAINT room_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
+                sql: `ALTER TABLE room_members ADD CONSTRAINT room_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
             },
             {
                 name: 'rooms_parent_room_id_fkey',
-                sql:  `ALTER TABLE rooms ADD CONSTRAINT rooms_parent_room_id_fkey FOREIGN KEY (parent_room_id) REFERENCES rooms(id) ON DELETE CASCADE`
+                sql: `ALTER TABLE rooms ADD CONSTRAINT rooms_parent_room_id_fkey FOREIGN KEY (parent_room_id) REFERENCES rooms(id) ON DELETE CASCADE`
             },
             {
                 name: 'rooms_created_by_fkey',
-                sql:  `ALTER TABLE rooms ADD CONSTRAINT rooms_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id)`
+                sql: `ALTER TABLE rooms ADD CONSTRAINT rooms_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id)`
             },
             {
                 name: 'rooms_deadline_set_by_fkey',
-                sql:  `ALTER TABLE rooms ADD CONSTRAINT rooms_deadline_set_by_fkey FOREIGN KEY (deadline_set_by) REFERENCES users(id)`
+                sql: `ALTER TABLE rooms ADD CONSTRAINT rooms_deadline_set_by_fkey FOREIGN KEY (deadline_set_by) REFERENCES users(id)`
             },
         ];
 
@@ -139,52 +138,55 @@ const initializeDatabase = async () => {
             `);
         }
 
-        console.log('✅ Foreign keys verified.');
+        // Run backward-compatible upgrade migration safely
+        const migrationPath = path.join(__dirname, '../migrations/001_wizechat_upgrade.sql');
+        if (fs.existsSync(migrationPath)) {
+            const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+            await query(migrationSql);
+            console.log('✅ Safe upgrade migration verified.');
+        }
 
-        const adminCheck = await query(
-            `SELECT id FROM users WHERE role = 'admin' LIMIT 1`
-        );
-
+        // Seed initial admin ONLY if no admin exists (uses env vars if provided)
+        const adminCheck = await query(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`);
         let adminId;
 
         if (adminCheck.rows.length === 0) {
-            const salt       = await bcrypt.genSalt(10);
-            const hashedPass = await bcrypt.hash('Admin@1234', salt);
+            const defaultAdminUser = process.env.DEFAULT_ADMIN_USERNAME || 'admin';
+            const defaultAdminEmail = process.env.DEFAULT_ADMIN_EMAIL || 'admin@thewizecompany.com';
+            const defaultAdminPass = process.env.DEFAULT_ADMIN_PASSWORD || 'Admin@1234';
+            const salt = await bcrypt.genSalt(10);
+            const hashedPass = await bcrypt.hash(defaultAdminPass, salt);
 
             const newAdmin = await query(`
                 INSERT INTO users
-                    (username, email, password_hash, role, status, approved_by_admin, is_active)
+                    (username, email, password_hash, role, status, approved_by_admin, is_active, token_version)
                 VALUES
-                    ($1, $2, $3, 'admin', 'offline', true, true)
+                    ($1, $2, $3, 'admin', 'offline', true, true, 1)
                 RETURNING id
-            `, ['admin', 'admin@thewizecompany.com', hashedPass]);
+            `, [defaultAdminUser, defaultAdminEmail, hashedPass]);
 
             adminId = newAdmin.rows[0].id;
+            console.log(`✅ Initial admin account created (${defaultAdminEmail}).`);
         } else {
             adminId = adminCheck.rows[0].id;
-            console.log('ℹ️  Admin already exists — skipped.');
+            console.log('ℹ️  Admin already exists — preserved.');
         }
 
-        const roomCheck = await query(
-            `SELECT id FROM rooms WHERE name = 'general-chat' LIMIT 1`
-        );
-
+        // Ensure general-chat room exists
+        const roomCheck = await query(`SELECT id FROM rooms WHERE name = 'general-chat' LIMIT 1`);
         let generalRoomId;
 
         if (roomCheck.rows.length === 0) {
             const newRoom = await query(`
-                INSERT INTO rooms (name, is_group, is_archived, created_by)
-                VALUES ('general-chat', true, false, $1)
+                INSERT INTO rooms (name, is_group, is_archived, created_by, is_project)
+                VALUES ('general-chat', true, false, $1, false)
                 RETURNING id
             `, [adminId]);
-
             generalRoomId = newRoom.rows[0].id;
             console.log(`✅ general-chat room created (id: ${generalRoomId}).`);
         } else {
             generalRoomId = roomCheck.rows[0].id;
-            console.log(`ℹ️  general-chat already exists (id: ${generalRoomId}) — skipped.`);
         }
-
 
         await query(`
             INSERT INTO room_members (room_id, user_id)
@@ -192,9 +194,7 @@ const initializeDatabase = async () => {
             ON CONFLICT DO NOTHING
         `, [generalRoomId, adminId]);
 
-
-        console.log('');
-
+        console.log('✅ WizeChat database initialization complete.');
     } catch (error) {
         console.error('❌ Database initialization failed:', error.message);
         console.error(error);
